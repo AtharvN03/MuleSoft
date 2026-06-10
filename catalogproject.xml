@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<mule xmlns:email="http://www.mulesoft.org/schema/mule/email"
+	xmlns:os="http://www.mulesoft.org/schema/mule/os"
+	xmlns:batch="http://www.mulesoft.org/schema/mule/batch" xmlns:file="http://www.mulesoft.org/schema/mule/file"
+	xmlns:db="http://www.mulesoft.org/schema/mule/db"
+	xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core" xmlns:sftp="http://www.mulesoft.org/schema/mule/sftp" xmlns:secure-properties="http://www.mulesoft.org/schema/mule/secure-properties" xmlns="http://www.mulesoft.org/schema/mule/core" xmlns:doc="http://www.mulesoft.org/schema/mule/documentation" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="
+http://www.mulesoft.org/schema/mule/file http://www.mulesoft.org/schema/mule/file/current/mule-file.xsd 
+http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+http://www.mulesoft.org/schema/mule/secure-properties http://www.mulesoft.org/schema/mule/secure-properties/current/mule-secure-properties.xsd
+http://www.mulesoft.org/schema/mule/sftp http://www.mulesoft.org/schema/mule/sftp/current/mule-sftp.xsd
+http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+http://www.mulesoft.org/schema/mule/batch http://www.mulesoft.org/schema/mule/batch/current/mule-batch.xsd
+http://www.mulesoft.org/schema/mule/os http://www.mulesoft.org/schema/mule/os/current/mule-os.xsd
+http://www.mulesoft.org/schema/mule/email http://www.mulesoft.org/schema/mule/email/current/mule-email.xsd">
+	<os:object-store name="Catalog_Update_Store" doc:name="Object store" doc:id="14e7a833-b7cc-4bea-95cc-9a58831fe431" />
+	<email:smtp-config name="Email_SMTP" doc:name="Email SMTP" doc:id="c9484ca2-ac37-434d-945f-b4175e17a7f7" >
+		<email:smtp-connection host="smtp.gmail.com" port="587" user="naraleatharv07@gmail.com" password="eigmweijfqmhgadn" >
+			<email:properties >
+				<email:property key="mail.smtp.starttls.enable" value="true" />
+			</email:properties>
+		</email:smtp-connection>
+	</email:smtp-config>
+	<flow name="catalogprojectFlow" doc:id="44dd9f87-4896-4401-b309-a1063f687cf5" >
+		<file:listener doc:name="On New or Updated File" doc:id="e4fe07f9-cc7f-423f-8c30-44e475fb4420" directory="C:\Mule_Testing\Input" moveToDirectory="C:\Mule_Testing\Archive" outputMimeType="application/csv" overwrite="true">
+			<scheduling-strategy >
+				<fixed-frequency frequency="10" timeUnit="SECONDS" />
+			</scheduling-strategy>
+			<file:matcher filenamePattern="*.csv" />
+		</file:listener>
+		<ee:transform doc:name="Transform Message" doc:id="f323ed47-ce5e-4f6f-a1a4-97ee6a7a3bf0">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output application/json
+---
+payload map (item) -> {
+    id: item.ProductID as Number default 0,
+    carBrand: item.Brand default "",
+    carModel: item.Model default "",
+    price: item.Price as Number default 0,
+    gearbox: item.Transmission default "",
+    stock: item.Stock as Number default 0
+}]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<os:clear doc:name="Clear" doc:id="314fef8e-0115-4465-a7a2-97e1884b767d" objectStore="Catalog_Update_Store"/>
+		<flow-ref doc:name="Flow Reference" doc:id="80a39732-fc23-4b21-a81d-aa5ff0f2a2ee" name="shared-batch-processing-flow"/>
+	</flow>
+	<flow name="shared-batch-processing-flow" doc:id="0587c9e0-112b-4113-9b38-1d54fc4385ab" >
+		<batch:job jobName="catalogprojectBatch_Job" doc:id="1991b44e-a3ab-4082-83d9-5c7a90e35718" >
+			<batch:process-records >
+				<batch:step name="Batch_Step" doc:id="8bb0b42e-02c6-4399-9993-56c705454173" >
+					<db:select doc:name="Select" doc:id="78a7de04-90cc-49cd-a065-c9b3c9713b74" config-ref="Database_Config" target="dbResult">
+						<db:sql ><![CDATA[SELECT * FROM products WHERE ProductID = :carId]]></db:sql>
+						<db:input-parameters ><![CDATA[#[{'carId': payload.id}]]]></db:input-parameters>
+					</db:select>
+					<choice doc:name="Choice" doc:id="4af41667-a57e-4e9c-af1c-05b6ccf1c7b3" >
+						<when expression="#[sizeOf(vars.dbResult default []) &gt; 0]">
+							<flow-ref doc:name="Flow Reference" doc:id="b143ea44-4021-489d-90a2-7c8940654ac4" name="batch-database-update-flow" />
+							<os:store doc:name="Store" doc:id="4692b5ee-47e1-4407-8cc9-9c3a697b45dc" key="#[payload.id as String]" objectStore="Catalog_Update_Store"/>
+						</when>
+					</choice>
+				</batch:step>
+			</batch:process-records>
+			<batch:on-complete >
+				<os:retrieve-all doc:name="Retrieve all" doc:id="d60f83f5-273b-4f89-a127-cdb3401eea93" objectStore="Catalog_Update_Store" target="dbResult"/>
+				<ee:transform doc:name="Transform Message" doc:id="1c8de5a1-fea0-485c-9fb8-fc019b71cc6c" >
+					<ee:message >
+						<ee:set-payload ><![CDATA[%dw 2.0
+output text/plain
+---
+"<html>" ++
+    "<body>" ++
+        "<h2>Daily Catalog Updates</h2>" ++
+        "<p>The following vehicles were updated in the database today:</p>" ++
+        "<table border='1' style='border-collapse: collapse; text-align: left; padding: 8px;'>" ++
+            "<tr style='background-color: #f2f2f2;'>" ++
+                "<th>Product ID</th>" ++
+                "<th>Brand</th>" ++
+                "<th>Model</th>" ++
+                "<th>New Price</th>" ++
+                "<th>Transmission</th>" ++
+                "<th>New Stock</th>" ++
+            "</tr>" ++
+            (
+                // The pluck function extracts the values from the Object Store's output
+                (payload pluck (carData, key) -> 
+                    "<tr>" ++
+                        "<td>" ++ (carData.id default "") ++ "</td>" ++
+                        "<td>" ++ (carData.carBrand default "") ++ "</td>" ++
+                        "<td>" ++ (carData.carModel default "") ++ "</td>" ++
+                        "<td>" ++ (carData.price default "") ++ "</td>" ++
+                        "<td>" ++ (carData.gearbox default "") ++ "</td>" ++
+                        "<td>" ++ (carData.stock default "") ++ "</td>" ++
+                    "</tr>"
+                ) joinBy ""
+            ) ++
+        "</table>" ++
+    "</body>" ++
+"</html>"]]></ee:set-payload>
+					</ee:message>
+				</ee:transform>
+				<email:send doc:name="Send" doc:id="03dfa59c-578f-407c-8326-7dd4e9842365" config-ref="Email_SMTP" fromAddress="naraleatharv07@gmail.com" subject="Daily Catalog Update Details">
+					<email:to-addresses >
+						<email:to-address value="naraleatharv4a@gmail.com" />
+					</email:to-addresses>
+					<email:body contentType="text/html" />
+				</email:send>
+			</batch:on-complete>
+		</batch:job>
+	</flow>
+	<flow name="catalogprojectFlow1" doc:id="f695d02d-275e-4097-aa23-e9377ac53db1">
+		<scheduler doc:name="Scheduler" doc:id="64c63a77-ffd9-4a5e-b46b-484fb83b15af">
+			<scheduling-strategy>
+				<fixed-frequency frequency="1" timeUnit="MINUTES" />
+			</scheduling-strategy>
+		</scheduler>
+		<db:select doc:name="Select" doc:id="2e34d29b-1752-46f6-8bac-3ea5f0f1c8f2" config-ref="Database_Config">
+			<db:sql><![CDATA[SELECT ProductID, Brand, Model, Price, CurrentStock FROM products]]></db:sql>
+		</db:select>
+		<ee:transform doc:name="Transform Message" doc:id="8d1f76c5-6c0f-422f-bce6-8484146ece2f">
+			<ee:message>
+				<ee:set-payload><![CDATA[%dw 2.0
+output text/plain
+---
+"<html>" ++
+    "<body>" ++
+        "<h2>End of Day Inventory Report</h2>" ++
+        "<p>Here is the current stock level for all vehicles in the catalog:</p>" ++
+        "<table border='1' style='border-collapse: collapse; text-align: left; padding: 8px;'>" ++
+            "<tr style='background-color: #e6f2ff;'>" ++
+                "<th>Product ID</th>" ++
+                "<th>Brand</th>" ++
+                "<th>Model</th>" ++
+                "<th>Price</th>" ++
+                "<th>Units in Stock</th>" ++
+            "</tr>" ++
+            (
+                (payload map (car) -> 
+                    "<tr>" ++
+                        "<td>$(car.ProductID default '')</td>" ++
+                        "<td>$(car.Brand default '')</td>" ++
+                        "<td>$(car.Model default '')</td>" ++
+                        "<td>$(car.Price default 0)</td>" ++
+                        "<td>$(car.CurrentStock default 0)</td>" ++
+                    "</tr>"
+                ) joinBy ""
+            ) ++
+        "</table>" ++
+    "</body>" ++
+"</html>"]]></ee:set-payload>
+			</ee:message>
+		</ee:transform>
+		<email:send doc:name="Send" doc:id="e59fb7b5-bc58-4a6b-9d5c-40a151f82ce5" config-ref="Email_SMTP" fromAddress="naraleatharv07@gmail.com" subject="EOD Current Stock Report">
+			<email:to-addresses>
+				<email:to-address value="naraleatharv4a@gmail.com" />
+			</email:to-addresses>
+			<email:body contentType="text/html" />
+		</email:send>
+	</flow>
+	<sub-flow name="batch-database-update-flow" doc:id="e5ccfa1c-693f-490d-a8a4-0aa977c34215" >
+		<db:update doc:name="Update" doc:id="8c131948-de89-47af-9ec6-66cade45ba4b" config-ref="Database_Config" target="updateResult">
+								<db:sql><![CDATA[UPDATE products SET Price = :newPrice, Transmission = :newGearbox,CurrentStock = :newStock WHERE ProductID = :carId]]></db:sql>
+								<db:input-parameters><![CDATA[#[{
+  'newPrice': payload.price,
+  'newGearbox': payload.gearbox,
+  'newStock': payload.stock,
+  'carId': payload.id
+}]]]></db:input-parameters>
+							</db:update>
+	</sub-flow>
+</mule>
